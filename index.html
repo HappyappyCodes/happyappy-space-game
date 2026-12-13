@@ -44,7 +44,7 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
     <div id="reveal" class="reveal" aria-live="polite"><div class="reveal-head">Post-transmission debrief · prediction</div><div id="revealGuess" class="reveal-guess"></div><p id="revealReason" class="reveal-reason"></p><div class="meter">Pattern strength: <b id="confidence"></b></div></div>
     <div class="lower">
       <div><div class="section-title">Mission log · recent transmissions</div><div id="history" class="history"></div><div id="emptyhistory" class="emptyhistory">No transmissions logged yet.</div></div>
-      <div><div class="section-title">Navigation system</div><div class="how">Win sector boss fights by landing correct new-type predictions. Each boss has a different weakness; misses and repeated answers reduce your shields. Earn 750 XP to reach the next sector. An identical answer twice in a row won’t count as a new turn. Match odds are rough and keep the guess sealed.</div><div class="meter">Transmissions learned: <b id="count">0</b></div><div class="actions"><span class="tiny">First load downloads about 23 MB</span><button id="clear" class="clear" type="button">Clear flight log</button></div></div>
+      <div><div class="section-title">Navigation system</div><div class="how">Win sector boss fights by landing correct new-type predictions. Each boss has a different weakness; misses and repeated answers reduce your shields. Earn 750 XP to reach the next sector. After the first meaning badge, each additional meaning match gives +15 XP. An identical answer twice in a row won’t count as a new turn. Match odds are rough and keep the guess sealed.</div><div class="meter">Transmissions learned: <b id="count">0</b></div><div class="actions"><span class="tiny">First load downloads about 23 MB</span><button id="clear" class="clear" type="button">Clear flight log</button></div></div>
     </div>
   </section>
   <footer class="credits" aria-label="Credits"><div><strong>Credits</strong> · Game creator: <strong>Happyappy</strong></div><div>English model: <span>all-MiniLM-L6-v2 via Transformers.js</span></div></footer>
@@ -113,7 +113,7 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
    const round=voyage.rounds+1,events=[],sectorBefore=Math.floor(voyage.xp/XP_PER_SECTOR),sector=sectorBefore+1;
    prepareBoss(sector);
    const boss=BOSSES[(sector-1)%BOSSES.length];
-   let gained=0,eligible=matched&&LIMITED_FAMILIES.includes(p.family)&&!voyage.patternFamilies.includes(p.family);
+   let gained=0,eligible=matched&&LIMITED_FAMILIES.includes(p.family)&&!voyage.patternFamilies.includes(p.family),meaningReplay=matched&&p.family==='semantic'&&voyage.patternFamilies.includes('semantic');
    if(matched&&eligible){
      gained=35+Math.min(voyage.streak,5)*10;
      voyage.patternFamilies.push(p.family);voyage.qualifyingMatches++;voyage.streak++;
@@ -125,6 +125,8 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
      if(voyage.qualifyingMatches%4===0){const event=Math.floor(Math.random()*3);if(event===0){gained+=25;events.push('Comet cache +25 XP')}else if(event===1){gained+=25;events.push('Wormhole energy +25 XP')}else{gained+=15;events.push('Nebula scan +15 XP')}}
      if(voyage.bossDefeated){events.push('Boss already defeated; keep earning sector XP.')}
      else{const damage=bossDamage(p,voyage.patternFamilies.length,voyage.streak,sector);voyage.bossHp=Math.max(0,voyage.bossHp-damage);events.push(`Hit ${boss.name} for ${damage} damage (${voyage.bossHp}/${voyage.bossMaxHp} HP).`);if(voyage.bossHp===0){voyage.bossDefeated=true;const reward=120+Math.min(sector,10)*10;gained+=reward;events.push(`${boss.name} defeated! +${reward} XP.`)}}
+   }else if(meaningReplay){
+     gained=15;events.push('Meaning match replay +15 XP; the meaning badge is already earned.');
    }else{
      voyage.streak=0;
      events.push(matched?'Badge already earned; replay is practice.':'Signal logged; no match or XP.');
@@ -135,7 +137,7 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
    if(sectorAfter>sectorBefore){voyage.patternFamilies=[];events.push(`Sector ${sectorAfter+1} reached; new boss incoming.`)}
    voyage.badgeSector=sectorAfter;voyage.rounds=round;voyage.message=events.join(' · ');
    try{localStorage.setItem(VOYAGE_KEY,JSON.stringify(voyage))}catch{}
-   return{gained,message:voyage.message,eligible}
+   return{gained,message:voyage.message,eligible,meaningReplay}
  }
  function render(){if(!sealedPrediction)sealedPrediction=predict();$('clue').textContent=answers.at(-1)||'Waiting for first transmission';$('clue').classList.toggle('empty',!answers.length);$('guess').textContent='🔒 Locked until you transmit';$('guess').classList.remove('empty');$('match-odds').textContent=formatOdds(sealedPrediction);$('count').textContent=answers.length;const list=$('history');list.replaceChildren(...answers.slice(-14).reverse().map(s=>{const e=document.createElement('span');e.className='chip';e.textContent=s;return e}));$('emptyhistory').style.display=answers.length?'none':'block';renderVoyage()}
  $('form').addEventListener('submit',async e=>{
@@ -144,7 +146,7 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
    const button=$('form').querySelector('button');submitting=true;button.disabled=true;
    try{
      const p=sealedPrediction||predict(),f=$('feedback'),matched=!!p.guess&&norm(p.guess)===norm(value),flight=advanceVoyage(matched,p);f.className='feedback';
-     if(matched&&flight.eligible){points++;f.textContent=`Match! +${flight.gained} XP. ${flight.message}`;f.classList.add('good')}
+     if(matched&&flight.gained>0){points++;f.textContent=`Match! +${flight.gained} XP. ${flight.message}`;f.classList.add('good')}
      else if(matched){f.textContent=`Practice match! That type has no badge left this sector. ${flight.message}`;f.classList.add('good')}
      else if(p.guess){f.textContent=`Not a match—I guessed “${p.guess}.” No XP or route progress. ${flight.message}`;f.classList.add('bad')}
      else f.textContent=`No guess yet; no XP or route progress. ${flight.message}`;
