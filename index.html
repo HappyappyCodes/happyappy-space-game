@@ -44,7 +44,7 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
     <div id="reveal" class="reveal" aria-live="polite"><div class="reveal-head">Post-transmission debrief · prediction</div><div id="revealGuess" class="reveal-guess"></div><p id="revealReason" class="reveal-reason"></p><div class="meter">Pattern strength: <b id="confidence"></b></div></div>
     <div class="lower">
       <div><div class="section-title">Mission log · recent transmissions</div><div id="history" class="history"></div><div id="emptyhistory" class="emptyhistory">No transmissions logged yet.</div></div>
-      <div><div class="section-title">Navigation system</div><div class="how">Win sector boss fights by landing correct new-type predictions. Each boss has a different weakness; misses and repeated types let it attack your shields. Earn 750 XP to reach the next sector. Same answer twice in a row won’t count as a new turn.</div><div class="meter">Transmissions learned: <b id="count">0</b></div><div class="actions"><span class="tiny">First load downloads about 23 MB</span><button id="clear" class="clear" type="button">Clear flight log</button></div></div>
+      <div><div class="section-title">Navigation system</div><div class="how">Win sector boss fights by landing correct new-type predictions. Each boss has a different weakness; misses and repeated answers with the same meaning let it attack your shields. Earn 750 XP to reach the next sector. A repeat or close meaning match to your last answer won’t count as a new turn.</div><div class="meter">Transmissions learned: <b id="count">0</b></div><div class="actions"><span class="tiny">First load downloads about 23 MB</span><button id="clear" class="clear" type="button">Clear flight log</button></div></div>
     </div>
   </section>
   <footer class="credits" aria-label="Credits"><div><strong>Credits</strong> · Game creator: <strong>Happyappy</strong></div><div>English model: <span>all-MiniLM-L6-v2 via Transformers.js</span></div></footer>
@@ -57,11 +57,11 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
  try{const v=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(v))answers=v.slice(-200)}catch{}
  try{const v=JSON.parse(localStorage.getItem(VOYAGE_KEY)||'null');if(v&&typeof v==='object')voyage={...voyage,...v}}catch{}
  voyage.patternFamilies=Array.isArray(voyage.patternFamilies)?voyage.patternFamilies:[];voyage.qualifyingMatches=Number(voyage.qualifyingMatches)||0;const savedSector=Math.floor(voyage.xp/XP_PER_SECTOR);if(!Number.isInteger(voyage.badgeSector))voyage.badgeSector=savedSector;else if(voyage.badgeSector!==savedSector){voyage.patternFamilies=[];voyage.badgeSector=savedSector}
- const $=id=>document.getElementById(id), norm=s=>s.trim().toLocaleLowerCase();
+ const $=id=>document.getElementById(id), norm=s=>s.trim().toLocaleLowerCase(), MEANING_REPEAT_THRESHOLD=.78;
  function charId(c){const i=ALPHABET.indexOf(c.toLocaleLowerCase());return i<0?ALPHABET.indexOf(' '):i}
  function context(seq,t){return[charId(t>=2?seq[t-2]:'^'),charId(t>=1?seq[t-1]:'^'),charId(seq[t])]}
  function makeNet(){let seed=718391;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return(seed/4294967296-.5)*.12};const w1=Float32Array.from({length:HIDDEN*INPUTS},rand),b1=new Float32Array(HIDDEN),w2=Float32Array.from({length:V*HIDDEN},rand),b2=new Float32Array(V);function forward(x){const h=new Float32Array(HIDDEN);for(let j=0;j<HIDDEN;j++){let s=b1[j];for(let q=0;q<3;q++)s+=w1[j*INPUTS+q*V+x[q]];h[j]=Math.tanh(s)}const z=new Float32Array(V);for(let k=0;k<V;k++){let s=b2[k];for(let j=0;j<HIDDEN;j++)s+=w2[k*HIDDEN+j]*h[j];z[k]=s}return{h,z}}function train(x,y){const{h,z}=forward(x),max=Math.max(...z),p=new Float32Array(V);let sum=0;for(let k=0;k<V;k++){p[k]=Math.exp(z[k]-max);sum+=p[k]}for(let k=0;k<V;k++)p[k]/=sum;p[y]-=1;const dh=new Float32Array(HIDDEN);for(let k=0;k<V;k++)for(let j=0;j<HIDDEN;j++)dh[j]+=p[k]*w2[k*HIDDEN+j];const lr=.045;for(let k=0;k<V;k++){for(let j=0;j<HIDDEN;j++)w2[k*HIDDEN+j]-=lr*p[k]*h[j];b2[k]-=lr*p[k]}for(let j=0;j<HIDDEN;j++){const d=dh[j]*(1-h[j]*h[j]);for(let q=0;q<3;q++)w1[j*INPUTS+q*V+x[q]]-=lr*d;b1[j]-=lr*d}}return{forward,train}}
- let net=makeNet(), sentenceEncoder=null, semanticReady=false;
+ let net=makeNet(), sentenceEncoder=null, semanticReady=false, englishLoading=null, submitting=false;
  const semanticVectors=new Map(), semanticGroups=[
   {name:'animals',anchor:'animals, pets, and wildlife',words:'dog cat horse cow rabbit fox bear lion tiger elephant giraffe monkey panda penguin dolphin whale shark owl eagle snake frog turtle sheep deer wolf otter zebra koala'},
   {name:'food',anchor:'food, meals, fruit, and ingredients',words:'apple banana orange grape strawberry blueberry peach pear mango pineapple watermelon lemon cherry avocado tomato potato carrot broccoli cucumber corn onion mushroom pizza burger sandwich pasta noodles rice bread cheese yogurt egg steak salmon soup salad taco sushi pancake waffle cookie cake chocolate popcorn'},
@@ -136,10 +136,11 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
  }
  function render(){if(!sealedPrediction)sealedPrediction=predict();$('clue').textContent=answers.at(-1)||'Waiting for first transmission';$('clue').classList.toggle('empty',!answers.length);$('guess').textContent='🔒 Locked until you transmit';$('guess').classList.remove('empty');$('count').textContent=answers.length;const list=$('history');list.replaceChildren(...answers.slice(-14).reverse().map(s=>{const e=document.createElement('span');e.className='chip';e.textContent=s;return e}));$('emptyhistory').style.display=answers.length?'none':'block';renderVoyage()}
  $('form').addEventListener('submit',async e=>{
-   e.preventDefault();const value=$('answer').value.trim();if(!value)return $('answer').focus();
+   e.preventDefault();if(submitting)return;const value=$('answer').value.trim();if(!value)return $('answer').focus();
    if(answers.length&&norm(value)===norm(answers.at(-1))){const f=$('feedback');f.className='feedback';f.textContent='Repeat shield: that exact answer was just logged, so this turn won’t grow your streak. Try a different answer.';$('answer').value='';$('answer').focus();return}
-   const button=$('form').querySelector('button');button.disabled=true;
+   const button=$('form').querySelector('button');submitting=true;button.disabled=true;
    try{
+     if(answers.length&&englishLoading){const f=$('feedback');f.className='feedback';f.textContent='Meaning shield checking your last answer…';await englishLoading;if(semanticReady){const previous=answers.at(-1);await encodeTexts([previous,value]);const similarity=cosine(semanticVectors.get(norm(previous)),semanticVectors.get(norm(value)));if(similarity>=MEANING_REPEAT_THRESHOLD){f.className='feedback bad';f.textContent=`Meaning shield: “${value}” is too close in meaning to “${previous},” so this turn won’t count. Try a different answer.`;$('answer').value='';$('answer').focus();return}}}
      const p=sealedPrediction||predict(),f=$('feedback'),matched=!!p.guess&&norm(p.guess)===norm(value),flight=advanceVoyage(matched,p);f.className='feedback';
      if(matched&&flight.eligible){points++;f.textContent=`Match! +${flight.gained} XP. ${flight.message}`;f.classList.add('good')}
      else if(matched){f.textContent=`Practice match! That type has no badge left this sector. ${flight.message}`;f.classList.add('good')}
@@ -150,10 +151,10 @@ input{background:#050d19;color:#ecf7ff;border-color:#2b4b64}input::placeholder{c
      trainAll();if(semanticReady&&!semanticVectors.has(norm(value)))await encodeTexts([value]);
      sealedPrediction=null;$('answer').value='';render();$('answer').focus();
    }catch(error){console.error('Could not submit answer',error);$('feedback').className='feedback';$('feedback').textContent='I hit a snag saving that guess. Please try submitting again.'}
-   finally{button.disabled=false}
+   finally{submitting=false;button.disabled=false}
  });
  $('answer').addEventListener('input',()=>{if($('answer').value)$('reveal').classList.remove('show')});
- $('clear').addEventListener('click',()=>{answers=[];points=0;sealedPrediction=null;semanticVectors.clear();for(const g of semanticGroups)if(g.vector)semanticVectors.set(norm(g.anchor),g.vector);for(const c of semanticCandidates)semanticVectors.set(norm(c.word),c.vector);voyage={xp:0,streak:0,bestStreak:0,rounds:0,distance:0,discoveries:0,qualifyingMatches:0,badgeSector:0,patternFamilies:[],bossSector:0,bossHp:0,bossMaxHp:0,shipHp:SHIP_SHIELDS,bossDefeated:false,message:'Build a prediction streak and explore the route.'};try{localStorage.removeItem(KEY);localStorage.removeItem(VOYAGE_KEY)}catch{}$('reveal').classList.remove('show');$('feedback').className='feedback';$('feedback').textContent='Learning cleared. Ready for a new launch.';net=makeNet();render()});render();loadEnglish();
+ $('clear').addEventListener('click',()=>{answers=[];points=0;sealedPrediction=null;semanticVectors.clear();for(const g of semanticGroups)if(g.vector)semanticVectors.set(norm(g.anchor),g.vector);for(const c of semanticCandidates)semanticVectors.set(norm(c.word),c.vector);voyage={xp:0,streak:0,bestStreak:0,rounds:0,distance:0,discoveries:0,qualifyingMatches:0,badgeSector:0,patternFamilies:[],bossSector:0,bossHp:0,bossMaxHp:0,shipHp:SHIP_SHIELDS,bossDefeated:false,message:'Build a prediction streak and explore the route.'};try{localStorage.removeItem(KEY);localStorage.removeItem(VOYAGE_KEY)}catch{}$('reveal').classList.remove('show');$('feedback').className='feedback';$('feedback').textContent='Learning cleared. Ready for a new launch.';net=makeNet();render()});render();englishLoading=loadEnglish();
 })();
 </script>
 </body>
